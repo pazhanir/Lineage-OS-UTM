@@ -1,53 +1,47 @@
-name: Build LineageOS for UTM
+name: build
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Runner'
+        required: true
+        type: string
+        default: 'self-hosted' # ubuntu-latest
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'self-hosted' }}
     steps:
-    - name: Checkout
-      uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-    - name: Before Sync - Check Disk Space
-      run: df -h
+      - name: Set ENV
+        run: | 
+          chmod +x *.sh
+          echo "VERSION=$(date '+%Y.%m.%d')" >> $GITHUB_ENV
+    
+      - name: Build
+        env:
+            DEBIAN_FRONTEND: noninteractive
+        run: |
+          ./build.sh
 
-    - name: Install Dependencies
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf imagemagick lib32ncurses-dev lib32readline-dev lib32z1-dev libelf-dev liblz4-tool libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev
+      - name: Set
+        run: |
+          echo "UTM=$(find android/lineage/out/target/product/virtio_arm64only/VirtualMachine/UTM/ -name UTM-VM*.zip)" >> $GITHUB_ENV
+          echo "ZIP=$(find android/lineage/out/target/product/virtio_arm64only/ -name *ota.zip)" >> $GITHUB_ENV
+          echo "BOOT=$(find android/lineage/out/target/product/virtio_arm64only/boot.img)" >> $GITHUB_ENV
+          echo "RECOVERY=$(find android/lineage/out/target/product/virtio_arm64only/recovery.img)" >> $GITHUB_ENV
 
-    - name: Install repo
-      run: |
-        mkdir -p ~/bin
-        curl https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
-        chmod a+x ~/bin/repo
-        echo "$HOME/bin" >> $GITHUB_PATH
-
-    - name: Download Source and Build
-      run: |
-        git config --global user.name "GitHub Actions"
-        git config --global user.email "actions@github.com"
-        mkdir -p ~/android/lineage
-        cd ~/android/lineage
-        # OPTIMIZED: Use a shallow clone to save space
-        repo init -u https://github.com/LineageOS/android.git -b lineage-23.0 --git-lfs --depth=1
-        # OPTIMIZED: Sync only the current branch, without tags, and use all available cores
-        repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune -j$(nproc --all)
-        # Set up the build environment
-        source build/envsetup.sh
-        # Start the build
-        m vm-utm-zip
-
-    - name: After Sync - Check Disk Space
-      run: df -h
-
-    - name: Upload Artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: lineage-os-utm
-        path: ~/android/lineage/out/target/product/*/lineage-*.zip
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          name: v${{ env.VERSION }}
+          tag_name: v${{ env.VERSION }}
+          files: |
+            recovery-userdebug.img
+            ${{ env.UTM }}
+            ${{ env.ZIP }}
+            ${{ env.BOOT }}
+            ${{ env.RECOVERY }}
